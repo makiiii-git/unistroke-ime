@@ -1,10 +1,10 @@
 {
   "schema": 1,
-  "dictVersion": 2,
+  "dictVersion": 3,
   "formatVersion": 2,
   "words": 220000,
-  "size": 6998580,
-  "sha256": "85acef7bfc012f04db412964ffd27c560df0648da42a79941ccecec924c597ab",
-  "url": "https://github.com/makiiii-git/unistroke-ime/releases/download/v1.5.0/ondevice-ext.dic",
-  "minAppVersionCode": 13
+  "size": 6986255,
+  "sha256": "230dcdacaad4479acfb3609e7b47426dcc6b70b90b2b8ac084e8ca59f75b639d",
+  "url": "https://github.com/makiiii-git/unistroke-ime/releases/download/v1.5.14/ondevice-ext.dic",
+  "minAppVersionCode": 27
 }
