@@ -56,7 +56,11 @@ class TrainingActivity : LocalizedActivity() {
         skipButton = findViewById(R.id.training_skip)
         finishButton = findViewById(R.id.training_finish)
 
-        padView.personalTemplates = { store.templatesFor(PersonalTemplateStore.SET_ALPHA) }
+        // 練習でも IME と同じ字形で認識する（自動学習オフなら、自動で覚えた分は使わない）
+        val useImplicit = Prefs.isAutoLearningEnabled(this)
+        padView.personalTemplates = {
+            store.templatesFor(PersonalTemplateStore.SET_ALPHA, useImplicit)
+        }
         padView.listener = PracticePadView.Listener { symbol, score, points ->
             onAttempt(symbol, score, points)
         }

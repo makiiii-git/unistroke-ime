@@ -30,6 +30,9 @@ object Prefs {
     /** ボイスコマンド（「確定」「取り消し」などを操作として実行する）。 */
     const val KEY_VOICE_COMMANDS = "voice_commands"
 
+    /** 書き癖の自動学習（訂正からの暗黙学習。トレーニングで登録した字形は対象外）。 */
+    const val KEY_AUTO_LEARNING = "auto_learning"
+
     /** 連続音声入力（1 回の長押しで、やめると言うまで聞き続ける）。 */
     const val KEY_VOICE_CONTINUOUS = "voice_continuous"
 
@@ -295,6 +298,22 @@ object Prefs {
 
     fun setVoiceCommandsEnabled(context: Context, enabled: Boolean) {
         of(context).edit().putBoolean(KEY_VOICE_COMMANDS, enabled).apply()
+    }
+
+    /**
+     * 書き癖の自動学習を使うか。既定はオン。
+     *
+     * 自動学習は「誤認識 -> バックスペース -> 書き直し」から書き方を覚えるが、
+     * 覚えた字形のせいでかえって誤認識が増えることがある。そのときの逃げ道。
+     * オフのあいだは新しく覚えず、**自動で覚えた字形も認識に使わない**
+     * （データは消さないので、オンに戻せば元どおり）。
+     * 「書き方トレーニング」で登録した字形はオフでも使い続ける。
+     */
+    fun isAutoLearningEnabled(context: Context): Boolean =
+        of(context).getBoolean(KEY_AUTO_LEARNING, true)
+
+    fun setAutoLearningEnabled(context: Context, enabled: Boolean) {
+        of(context).edit().putBoolean(KEY_AUTO_LEARNING, enabled).apply()
     }
 
     /**

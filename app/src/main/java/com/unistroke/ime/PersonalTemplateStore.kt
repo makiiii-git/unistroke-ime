@@ -40,12 +40,21 @@ class PersonalTemplateStore internal constructor(private val file: File) {
 
     // ------------------------------------------------------------------ 参照
 
-    /** 認識器に渡す個人テンプレート。 */
-    fun templatesFor(set: String): List<StrokeTemplate> {
+    /**
+     * 認識器に渡す個人テンプレート。
+     *
+     * @param includeImplicit false なら自動学習（訂正からの暗黙学習）で覚えた字形を除き、
+     *                        トレーニングで登録したものだけを返す（[Prefs.isAutoLearningEnabled]）
+     */
+    fun templatesFor(set: String, includeImplicit: Boolean = true): List<StrokeTemplate> {
         val bySymbol = templates[set] ?: return emptyList()
         val out = ArrayList<StrokeTemplate>()
         for ((symbol, list) in bySymbol) {
-            for (e in list) out.add(StrokeTemplate(symbol, e.points))
+            for (e in list) {
+                if (includeImplicit || e.source == SOURCE_TRAINING) {
+                    out.add(StrokeTemplate(symbol, e.points))
+                }
+            }
         }
         return out
     }
@@ -65,11 +74,16 @@ class PersonalTemplateStore internal constructor(private val file: File) {
             .map { Triple(it.key, it.value, it.key in trained) }
     }
 
-    /** 個人テンプレートを持っている文字（見本オーバーレイのマーク用）。 */
-    fun learnedSymbols(): Set<String> {
+    /**
+     * 個人テンプレートを持っている文字（見本オーバーレイのマーク用）。
+     * [includeImplicit] が false なら、認識に使っているもの（トレーニング由来）だけを数える。
+     */
+    fun learnedSymbols(includeImplicit: Boolean = true): Set<String> {
         val out = HashSet<String>()
         for ((_, bySymbol) in templates) {
-            for ((symbol, list) in bySymbol) if (list.isNotEmpty()) out.add(symbol)
+            for ((symbol, list) in bySymbol) {
+                if (list.any { includeImplicit || it.source == SOURCE_TRAINING }) out.add(symbol)
+            }
         }
         return out
     }

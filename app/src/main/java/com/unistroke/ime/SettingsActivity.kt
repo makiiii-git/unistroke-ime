@@ -238,6 +238,13 @@ class SettingsActivity : LocalizedActivity() {
             startActivity(Intent(this, TrainingActivity::class.java))
         }
         // 学習リセットは文字単位で選べる専用画面で行う（全文字リセットもそこから）
+        // 書き癖の自動学習。覚えた字形でかえって誤認識が増えたときに切れるようにする
+        findViewById<CheckBox>(R.id.check_auto_learning).apply {
+            isChecked = Prefs.isAutoLearningEnabled(this@SettingsActivity)
+            setOnCheckedChangeListener { _, on ->
+                Prefs.setAutoLearningEnabled(this@SettingsActivity, on)
+            }
+        }
         findViewById<Button>(R.id.btn_reset_learning).setOnClickListener {
             startActivity(Intent(this, ResetLearningActivity::class.java))
         }

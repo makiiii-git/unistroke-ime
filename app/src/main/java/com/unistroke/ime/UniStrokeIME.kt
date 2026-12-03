@@ -122,6 +122,13 @@ class UniStrokeIME : InputMethodService(), UniStrokeView.Listener {
                 Prefs.KEY_DEBUG_STROKES ->
                     inputView?.debugStrokes = Prefs.isDebugStrokes(this)
                 Prefs.KEY_VOICE_INPUT, Prefs.KEY_VOICE_ENGINE -> syncVoiceAvailability()
+                Prefs.KEY_AUTO_LEARNING -> {
+                    autoLearning = Prefs.isAutoLearningEnabled(this)
+                    // オフにした瞬間に追いかけていた訂正は、覚えずに捨てる
+                    if (!autoLearning) learner.reset()
+                    // 自動で覚えた字形を認識に使うかどうかも変わる
+                    refreshLearnedTemplates()
+                }
                 // 設定画面で購入・復元した直後に、入力欄を開き直さなくても鍵が開く
                 Prefs.KEY_PREMIUM_PURCHASED -> if (syncEntitlement() && english) {
                     // 英単語の予測の可否も変わる。書きかけの単語は確定してから切り替える
@@ -354,6 +361,13 @@ class UniStrokeIME : InputMethodService(), UniStrokeView.Listener {
     private lateinit var personalStore: PersonalTemplateStore
     private lateinit var learner: StrokeLearner
 
+    /**
+     * 書き癖の自動学習を使うか（[Prefs.isAutoLearningEnabled]）。
+     * オフのあいだは新しく覚えず、自動で覚えた字形も認識に使わない
+     * （トレーニングで登録した字形は使い続ける）。
+     */
+    private var autoLearning = true
+
     // ------------------------------------------------------------- 音声入力
 
     private lateinit var voice: VoiceInput
@@ -418,6 +432,7 @@ class UniStrokeIME : InputMethodService(), UniStrokeView.Listener {
         super.onCreate()
         // プロセス内で共有する唯一のインスタンスを使う（トレーニング画面と同じ実体）
         personalStore = PersonalTemplateStore.get(this)
+        autoLearning = Prefs.isAutoLearningEnabled(this)
         prediction = PredictionEngine.get(this)
         english = AppLanguage.isEnglish(this)
         // 辞書を開く前に決めておく（拡張辞書を使うかどうかがこれで変わる）
@@ -442,8 +457,8 @@ class UniStrokeIME : InputMethodService(), UniStrokeView.Listener {
         val view = UniStrokeView(this)
         view.listener = this
         personalStore.reloadIfChanged()
-        view.personalTemplates = { setName -> personalStore.templatesFor(setName) }
-        view.learnedSymbols = personalStore.learnedSymbols()
+        view.personalTemplates = { setName -> personalStore.templatesFor(setName, autoLearning) }
+        view.learnedSymbols = personalStore.learnedSymbols(autoLearning)
         view.debugStrokes = Prefs.isDebugStrokes(this)
         view.premiumNotice = !premiumUnlocked
         view.english = english
@@ -803,7 +818,7 @@ class UniStrokeIME : InputMethodService(), UniStrokeView.Listener {
     /** 個人テンプレートを認識器へ反映し直す。 */
     private fun refreshLearnedTemplates() {
         inputView?.refreshPersonalTemplates()
-        inputView?.learnedSymbols = personalStore.learnedSymbols()
+        inputView?.learnedSymbols = personalStore.learnedSymbols(autoLearning)
     }
 
     override fun onFinishInputView(finishingInput: Boolean) {
@@ -1001,6 +1016,8 @@ class UniStrokeIME : InputMethodService(), UniStrokeView.Listener {
         if (symbolMode != SymbolMode.NORMAL) return
         if (lastStroke.size < 2) return
         // 新しい書き癖を覚えるのはプレミアム。覚え済みのものは引き続き認識に使う。
+        // 自動学習をオフにしているあいだは訂正を追いかけない
+        if (!autoLearning) return
         if (!premiumUnlocked) return
         learner.onCharacter(
             StrokeLearner.Input(symbol, lastStroke, learnerSetName()),

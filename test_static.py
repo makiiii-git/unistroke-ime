@@ -322,6 +322,13 @@ def main():
     check("voiceState == VoiceState.NOTICE || voiceCancelRect.contains(x, y)" in v,
           "録音中は ✕ 以外の場所を手書きに回す（句読点・改行・バックスペース）")
     ime = SRCS["UniStrokeIME"]
+    check("getBoolean(KEY_AUTO_LEARNING, true)" in SRCS["Prefs"],
+          "書き癖の自動学習は既定でオン")
+    check("if (!autoLearning) return" in ime
+          and "personalStore.templatesFor(setName, autoLearning)" in ime,
+          "自動学習オフでは新しく覚えず、自動で覚えた字形も認識に使わない")
+    check("includeImplicit || e.source == SOURCE_TRAINING" in SRCS["PersonalTemplateStore"],
+          "自動学習オフでもトレーニングで登録した字形は使う")
     on_symbol = ime[ime.find("override fun onSymbol("):]
     check(0 <= on_symbol.find("onVoiceStroke(ic, symbol, zone)")
           < on_symbol.find("stopVoiceForOtherInput()"),

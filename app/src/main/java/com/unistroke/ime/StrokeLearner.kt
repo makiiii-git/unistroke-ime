@@ -77,6 +77,11 @@ class StrokeLearner(private val store: PersonalTemplateStore) {
         state = State.Idle
     }
 
+    /** 追跡中の訂正を、学習せずに捨てる（自動学習をオフにしたとき）。 */
+    fun reset() {
+        state = State.Idle
+    }
+
     /** 暫定候補を確定してストアへ渡す。 */
     private fun confirmProvisional(now: Long) {
         val s = state as? State.Provisional ?: return
