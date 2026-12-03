@@ -316,8 +316,22 @@ def main():
     check(voice_ms > tap_ms,
           "長押し判定 %dms がタップ上限 %dms より長い（Punctuation Shift を奪わない）"
           % (voice_ms, tap_ms))
-    check("if (voiceAvailable) postDelayed(voiceLongPressRunnable" in v,
-          "音声入力が使えるときだけ長押しを受け付ける")
+    check(re.search(r"if \(voiceAvailable && !voiceActive\) \{\s*"
+                    r"postDelayed\(voiceLongPressRunnable", v) is not None,
+          "音声入力が使えるときだけ長押しを受け付ける（録音中は始め直さない）")
+    check("voiceState == VoiceState.NOTICE || voiceCancelRect.contains(x, y)" in v,
+          "録音中は ✕ 以外の場所を手書きに回す（句読点・改行・バックスペース）")
+    ime = SRCS["UniStrokeIME"]
+    on_symbol = ime[ime.find("override fun onSymbol("):]
+    check(0 <= on_symbol.find("onVoiceStroke(ic, symbol, zone)")
+          < on_symbol.find("stopVoiceForOtherInput()"),
+          "音声入力中のストロークは音声入力を止めずに処理する")
+    voice_stroke = ime[ime.find("private fun onVoiceStroke("):
+                       ime.find("private fun voiceSymbolText(")]
+    check("onCharacter(" not in voice_stroke and "endVoice()" not in voice_stroke,
+          "音声入力中は英字・数字を入れず、音声入力も切らない")
+    check("voiceTail.append(text)" in ime and "applyVoiceText(ic, tail)" in ime,
+          "発話の途中に書いたものは認識結果のうしろへ付ける")
     check("removeCallbacks(voiceLongPressRunnable)" in v,
           "書き始めたら長押しを取り下げる（手書きの邪魔をしない）")
 

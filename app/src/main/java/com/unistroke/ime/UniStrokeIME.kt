@@ -394,6 +394,18 @@ class UniStrokeIME : InputMethodService(), UniStrokeView.Listener {
     /** 聞き取った発話の前に置く文字（英語版の空白。[voiceLeadHere]）。 */
     private var voiceLead = ""
 
+    /** 聞き取り途中の文字列（未確定表示に出しているもの）。発話の区切りごとに空へ戻す。 */
+    private var voicePartial = ""
+
+    /** 発話が終わり、認識結果を待っているところか。 */
+    private var voiceAwaitingResult = false
+
+    /**
+     * 発話の途中で手書きされた、結果のうしろへ付ける文字（[onVoiceStroke]）。
+     * 改行ストロークは '\n' で持つ。認識結果が確定したあとに続けて入れる。
+     */
+    private val voiceTail = StringBuilder()
+
     /** 案内バナーを一定時間で閉じるためのタイマー。 */
     private val voiceNoticeRunnable = Runnable { hideVoiceBanner() }
 
@@ -900,6 +912,12 @@ class UniStrokeIME : InputMethodService(), UniStrokeView.Listener {
 
     override fun onSymbol(symbol: String, stroke: List<Pt>, zone: Zone) {
         val ic = currentInputConnection ?: return
+        // 音声入力中の手書きは、文末に付くもの（句読点・改行・バックスペースなど）だけを
+        // 受け付ける。音声入力は止めない。
+        if (voiceActive) {
+            onVoiceStroke(ic, symbol, zone)
+            return
+        }
         stopVoiceForOtherInput()
         // 確定アンドゥが効くのは「確定の直後のバックスペース」だけ。
         // 他のストロークが 1 つでも挟まったら、以降は普通のバックスペースに戻す。
@@ -2610,6 +2628,7 @@ class UniStrokeIME : InputMethodService(), UniStrokeView.Listener {
         voiceSilentRounds = 0
         lastVoiceCommit = null
         autoSpaced = false
+        resetVoiceUtterance()
         voiceLead = voiceLeadHere()
         inputView?.voiceContinuous = voiceContinuous
         showVoiceBanner(UniStrokeView.VoiceState.LISTENING, listeningMessage())
@@ -2644,11 +2663,13 @@ class UniStrokeIME : InputMethodService(), UniStrokeView.Listener {
         override fun onVoicePartial(text: String) {
             if (!voiceActive) return
             // 聞き取り途中は未確定表示（下線付き）で見せるだけ。確定は onVoiceResult のみ。
-            currentInputConnection?.let { showComposing(it, voiceLead + text) }
+            voicePartial = text
+            currentInputConnection?.let { showVoicePreview(it) }
         }
 
         override fun onVoiceWorking() {
             if (!voiceActive) return
+            voiceAwaitingResult = true
             showVoiceBanner(
                 UniStrokeView.VoiceState.WORKING,
                 str(R.string.voice_working),
@@ -2656,6 +2677,9 @@ class UniStrokeIME : InputMethodService(), UniStrokeView.Listener {
         }
 
         override fun onVoiceResult(text: String) {
+            // 発話の途中で手書きされた分。結果（またはコマンド）の前後関係は
+            // 「書いた時点で見えていた文のうしろ」なので、結果を入れた直後に続ける。
+            val tail = takeVoiceTail()
             val ic = currentInputConnection
             if (ic == null) {
                 // 入力欄がもう無い。合成領域の記録だけ落として捨てる。
@@ -2676,6 +2700,8 @@ class UniStrokeIME : InputMethodService(), UniStrokeView.Listener {
                 // 聞き取り途中に出していた未確定表示（コマンドの読み）は残さない
                 clearComposing(ic)
                 inputView?.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+                // 手書きした分は捨てない。コマンド（送信・終了など）より先に入れる。
+                applyVoiceText(ic, tail)
                 if (runVoiceCommand(command, ic)) return
                 continueOrFinishVoice()
                 return
@@ -2687,6 +2713,7 @@ class UniStrokeIME : InputMethodService(), UniStrokeView.Listener {
             val spoken = voiceLead + text
             commitFinal(ic, spoken)
             lastVoiceCommit = spoken
+            applyVoiceText(ic, tail)
             endWord()
             syncView()
             continueOrFinishVoice()
@@ -2694,7 +2721,14 @@ class UniStrokeIME : InputMethodService(), UniStrokeView.Listener {
 
         override fun onVoiceFailed(message: String, silent: Boolean) {
             val hadPartial = voiceActive
-            if (hadPartial) currentInputConnection?.let { clearComposing(it) }
+            // 聞き取れなくても、手書きした分は利用者が自分で書いたものなので入れる
+            val tail = takeVoiceTail()
+            if (hadPartial) {
+                currentInputConnection?.let {
+                    clearComposing(it)
+                    applyVoiceText(it, tail)
+                }
+            }
             // 連続入力で「まだ何も話していない」だけなら、黙って聞き直す。
             // ただし続くようならマイクを開けたままにせず自動で終わる。
             if (hadPartial && voiceContinuous && silent &&
@@ -2748,6 +2782,162 @@ class UniStrokeIME : InputMethodService(), UniStrokeView.Listener {
         return false
     }
 
+    // ------------------------------------------------- 音声入力中の手書き
+
+    /**
+     * 音声入力中に書かれたストローク。音声入力は止めずに、文末に付くものだけを受け付ける。
+     *
+     *   記号（タップ = Punctuation Shift / ＼ = Extended Shift のあとの 1 ストローク）
+     *   スペース・改行・バックスペース
+     *
+     * 英字・数字・シフトは受け付けない（無視する）。録音中に手が触れて出た
+     * ストロークで文字が紛れ込んだり、話の途中で音声入力が切れたりしないようにするため。
+     *
+     * 発話の途中（聞き取り途中の文字列が出ている／結果待ち）に書いたものは、
+     * 文のうしろに付くよう [voiceTail] に溜めて、認識結果のあとに入れる。
+     * 発話の合間に書いたものはその場で入れる。
+     */
+    private fun onVoiceStroke(ic: InputConnection, symbol: String, zone: Zone) {
+        lastZone = zone
+        // 手を動かしているあいだは「黙ったまま」と数えない（連続入力の自動終了）
+        voiceSilentRounds = 0
+
+        if (symbol == UniStrokeView.UNRECOGNIZED) {
+            if (symbolMode != SymbolMode.NORMAL) {
+                symbolMode = SymbolMode.NORMAL
+                syncView()
+            }
+            return
+        }
+
+        if (symbol == StrokeTemplates.TAP) {
+            when (symbolMode) {
+                SymbolMode.NORMAL -> symbolMode = SymbolMode.PUNCTUATION
+                SymbolMode.PUNCTUATION -> {
+                    symbolMode = SymbolMode.NORMAL
+                    voiceWrite(ic, voiceSymbolText(".", zone))
+                }
+                SymbolMode.EXTENDED -> {
+                    symbolMode = SymbolMode.NORMAL
+                    voiceWrite(ic, voiceSymbolText("•", zone))
+                }
+            }
+            syncView()
+            return
+        }
+
+        if (symbolMode != SymbolMode.NORMAL) {
+            symbolMode = SymbolMode.NORMAL
+            when (symbol) {
+                // 記号シフト中の右->左横線はモード解除だけ（通常の入力と同じ）
+                StrokeTemplates.BACKSPACE, StrokeTemplates.TAB -> Unit
+                else -> voiceWrite(ic, voiceSymbolText(symbol, zone))
+            }
+            syncView()
+            return
+        }
+
+        when (symbol) {
+            StrokeTemplates.EXT_SHIFT -> enterExtended()
+            // 「／」はかなモードではカナ切替。音声入力中は意味が無いので abc のときだけ通す
+            StrokeTemplates.EXT_SHIFT_ALT -> if (inputMode == InputMode.LATIN) enterExtended()
+            StrokeTemplates.SPACE -> voiceWrite(ic, " ")
+            StrokeTemplates.RETURN -> voiceWrite(ic, "\n")
+            StrokeTemplates.BACKSPACE -> voiceBackspace(ic)
+            else -> Unit
+        }
+    }
+
+    /**
+     * 音声入力中に書いた記号の字形。日本語版は全角（、。！？）。
+     * 通常の入力と同じく、数字窓で書いたものは半角のままにする。
+     */
+    private fun voiceSymbolText(symbol: String, zone: Zone): String =
+        if (!english && zone != Zone.NUMBER) toZenkakuSymbol(symbol) else symbol
+
+    /** いま発話の途中か（聞き取り途中の文字列が出ている、または結果待ち）。 */
+    private fun voiceUtteranceOpen(): Boolean = voicePartial.isNotEmpty() || voiceAwaitingResult
+
+    /** 手書きの文字（改行は '\n'）を入れる。発話の途中なら結果のうしろへ回す。 */
+    private fun voiceWrite(ic: InputConnection, text: String) {
+        if (voiceUtteranceOpen()) {
+            voiceTail.append(text)
+            showVoicePreview(ic)
+            return
+        }
+        applyVoiceText(ic, text)
+        // カーソル直前が変わったので、次の発話の前に置く空白を決め直す
+        voiceLead = voiceLeadHere()
+    }
+
+    /**
+     * 音声入力中のバックスペース。
+     *
+     * 溜めてある手書き分があればその末尾を、無ければ確定済みの 1 文字を消す。
+     * 聞き取り途中の文字列は認識器のもので、こちらから 1 文字だけ削ることはできない
+     * （次の途中結果で元に戻る）ので触らない。
+     */
+    private fun voiceBackspace(ic: InputConnection) {
+        if (voiceTail.isNotEmpty()) {
+            voiceTail.setLength(voiceTail.length - 1)
+            showVoicePreview(ic)
+            return
+        }
+        if (voiceUtteranceOpen()) return
+        onBackspace(ic)
+        // 「取り消し」で消す対象も 1 文字縮める（ずれていれば undoVoiceCommit が何もしない）
+        lastVoiceCommit = lastVoiceCommit?.dropLast(1)?.takeIf { it.isNotEmpty() }
+        voiceLead = voiceLeadHere()
+    }
+
+    /**
+     * 手書きの文字をアプリへ入れる。'\n' は改行ストロークとして実行する
+     * （検索欄などでは「検索」「送信」になる）。合成領域が空のときに呼ぶこと。
+     */
+    private fun applyVoiceText(ic: InputConnection, text: String) {
+        if (text.isEmpty()) return
+        val run = StringBuilder()
+        fun commitRun() {
+            if (run.isEmpty()) return
+            val s = run.toString()
+            run.setLength(0)
+            commitFinal(ic, s)
+            // 文に付けた句読点も「取り消し」でまとめて消えるようにする
+            lastVoiceCommit = lastVoiceCommit?.plus(s)
+        }
+        for (ch in text) {
+            if (ch != '\n') {
+                run.append(ch)
+                continue
+            }
+            commitRun()
+            onReturn(ic)
+            // 改行（送信）をまたいでは取り消せない
+            lastVoiceCommit = null
+        }
+        commitRun()
+    }
+
+    /** 聞き取り途中の文字列と、そのうしろに付ける手書き分を未確定表示で見せる。 */
+    private fun showVoicePreview(ic: InputConnection) {
+        val tail = voiceTail.toString().replace("\n", VOICE_TAIL_RETURN_MARK)
+        val body = voicePartial + tail
+        showComposing(ic, if (body.isEmpty()) "" else voiceLead + body)
+    }
+
+    /** 溜めてある手書き分を取り出し、発話の区切りとして状態を戻す。 */
+    private fun takeVoiceTail(): String {
+        val tail = voiceTail.toString()
+        resetVoiceUtterance()
+        return tail
+    }
+
+    private fun resetVoiceUtterance() {
+        voicePartial = ""
+        voiceAwaitingResult = false
+        voiceTail.setLength(0)
+    }
+
     /**
      * 直前に音声で入れた文字列をまるごと消す。
      *
@@ -2783,6 +2973,7 @@ class UniStrokeIME : InputMethodService(), UniStrokeView.Listener {
             endVoice()
             return
         }
+        resetVoiceUtterance()
         voiceLead = voiceLeadHere()
         voice.start(voiceCallback)
     }
@@ -2819,6 +3010,8 @@ class UniStrokeIME : InputMethodService(), UniStrokeView.Listener {
         voiceContinuous = false
         voiceSilentRounds = 0
         lastVoiceCommit = null
+        // 途中でやめたら、その発話に付けるつもりで書いた分も一緒に捨てる
+        resetVoiceUtterance()
         voice.cancel()
         // 未確定表示を出しているのは音声のときだけ確実に分かる。
         // それ以外（ローマ字合成中）の合成領域には絶対に触らない。
@@ -2988,6 +3181,9 @@ class UniStrokeIME : InputMethodService(), UniStrokeView.Listener {
          * ハンズフリーでも、黙っているあいだにマイクが開き続けることはない。
          */
         const val MAX_VOICE_SILENT_ROUNDS = 2
+
+        /** 発話の途中に書いた改行の、未確定表示での見せ方（確定時に本物の改行になる）。 */
+        const val VOICE_TAIL_RETURN_MARK = "⏎"
 
         /**
          * かなモードで合成へ足す全角の日本語記号。

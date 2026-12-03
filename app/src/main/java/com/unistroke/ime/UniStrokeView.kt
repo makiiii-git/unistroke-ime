@@ -1257,7 +1257,16 @@ class UniStrokeView @JvmOverloads constructor(
             }
         }
 
-        drawStatusIndicator(canvas, layout.zoneRight, top)
+        if (voiceActive) {
+            // 音声入力中の表示は手書きゾーンを覆う。録音中も句読点などを書けるので、
+            // 記号シフトの状態（•）と軌跡はその上に描く。状態は ✕ の左隣へ寄せる。
+            drawVoiceBanner(canvas, top, bottom)
+            if (!voiceCancelRect.isEmpty) {
+                drawStatusIndicator(canvas, voiceCancelRect.left, top + dp(13f))
+            }
+        } else {
+            drawStatusIndicator(canvas, layout.zoneRight, top)
+        }
 
         if (!fadingPath.isEmpty && strokeAlpha > 0f) {
             fadePaint.alpha = (strokeAlpha * 255f).toInt()
@@ -1266,9 +1275,6 @@ class UniStrokeView @JvmOverloads constructor(
         if (!activePath.isEmpty) {
             canvas.drawPath(activePath, strokePaint)
         }
-
-        // 音声入力中の表示はいちばん上（手書きゾーンを覆う）
-        if (voiceActive) drawVoiceBanner(canvas, top, bottom)
     }
 
     /**
@@ -1323,8 +1329,11 @@ class UniStrokeView @JvmOverloads constructor(
             voiceContinuous -> t(VOICE_FOOTER_CONTINUOUS, VOICE_FOOTER_CONTINUOUS_EN)
             else -> t(VOICE_FOOTER_LISTENING, VOICE_FOOTER_LISTENING_EN)
         }
+        // 録音中は手書きできるものを 2 行目に案内する（隠し機能にしない）
+        val footer2 = if (stopping) t(VOICE_FOOTER_WRITE, VOICE_FOOTER_WRITE_EN) else ""
         voiceHintPaint.textSize = dp(11f)
-        val footerH = voiceHintPaint.descent() - voiceHintPaint.ascent()
+        val footerLineH = voiceHintPaint.descent() - voiceHintPaint.ascent()
+        val footerH = if (footer2.isEmpty()) footerLineH else footerLineH * 2f
         val gap = dp(10f)
 
         var y = rect.centerY() - (lines.size * lineH + meterH + gap + footerH) / 2f
@@ -1338,6 +1347,10 @@ class UniStrokeView @JvmOverloads constructor(
         }
         y += gap
         canvas.drawText(footer, rect.centerX(), y - voiceHintPaint.ascent(), voiceHintPaint)
+        if (footer2.isNotEmpty()) {
+            y += footerLineH
+            canvas.drawText(footer2, rect.centerX(), y - voiceHintPaint.ascent(), voiceHintPaint)
+        }
     }
 
     /** 音量メーター。拾えていることが分かればいいので、細い横棒 1 本で出す。 */
@@ -2111,10 +2124,12 @@ class UniStrokeView @JvmOverloads constructor(
                 // 展開時のパネル外（非アクティブ領域）では手書きを受け付けない
                 if (!layout.isInPanel(x, y)) return false
 
-                // 音声入力中は手書きを受け付けない。
-                // どこを触っても止まる（✕ なら聞き取った内容を捨てる）ので、
-                // 「喋りかけたけどやめたい」がその場の 1 タップで済む。
-                if (voiceActive) {
+                // 音声入力の案内・エラー表示はどこを触っても閉じる。録音中は ✕ だけがボタン。
+                // 録音中のそれ以外の場所は手書きにそのまま回す（句読点・改行・
+                // バックスペースなど、文末に付くものを書ける。どれを通すかは IME 側が決める）。
+                if (voiceActive &&
+                    (voiceState == VoiceState.NOTICE || voiceCancelRect.contains(x, y))
+                ) {
                     uiTarget = UiTarget.VOICE
                     voiceCancelHit = voiceCancelRect.contains(x, y)
                     parent?.requestDisallowInterceptTouchEvent(true)
@@ -2141,7 +2156,10 @@ class UniStrokeView @JvmOverloads constructor(
                 fadingPath.reset()
                 // その場で止まったままなら音声入力へ回す。
                 // 書き始めれば MOVE 側で取り下げるので、手書きの邪魔にはならない。
-                if (voiceAvailable) postDelayed(voiceLongPressRunnable, VOICE_LONG_PRESS_MS)
+                // （すでに音声入力中なら、長押ししても始め直さない）
+                if (voiceAvailable && !voiceActive) {
+                    postDelayed(voiceLongPressRunnable, VOICE_LONG_PRESS_MS)
+                }
                 invalidate()
                 return true
             }
@@ -2312,9 +2330,7 @@ class UniStrokeView @JvmOverloads constructor(
                             // ✕ はボタンと同じく、押し始めた場所で行き先を決める
                             voiceCancelHit && voiceCancelRect.contains(x, y) ->
                                 listener?.onVoiceCancel()
-                            // 録音中のゾーンのタップは無視する。
-                            // 話し終わりは認識器が自動で判定するので、
-                            // 誤って触れたせいで話の途中で切れることがあってはいけない。
+                            // ✕ から指をずらして離したら何もしない
                             else -> Unit
                         }
                         voiceCancelHit = false
@@ -2626,6 +2642,8 @@ class UniStrokeView @JvmOverloads constructor(
         private const val VOICE_FOOTER_LISTENING = "話し終わると自動で確定 ／ ✕ でやめる"
         private const val VOICE_FOOTER_CONTINUOUS = "話し終わると自動で確定 ／「音声終了」か ✕ で終わる"
         private const val VOICE_FOOTER_WORKING = "✕ でやめる"
+        private const val VOICE_FOOTER_WRITE = "句読点・改行・1 文字消しは手書きできます"
+        private const val VOICE_FOOTER_WRITE_EN = "You can write . , ! ? return & backspace"
         private const val VOICE_FOOTER_NOTICE = "タップで閉じる"
 
         private val PREMIUM_NOTICE_LINES_EN = listOf(
