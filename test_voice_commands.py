@@ -62,8 +62,11 @@ def main() -> int:
         ("確定", "COMMIT"),
         ("かくてい", "COMMIT"),
         ("決定", "COMMIT"),
-        ("削除", "BACKSPACE"),
-        ("消して", "BACKSPACE"),
+        ("削除", "DELETE_PHRASE"),
+        ("さくじょ", "DELETE_PHRASE"),
+        ("消して", "DELETE_PHRASE"),
+        ("一文字消して", "BACKSPACE"),
+        ("バックスペース", "BACKSPACE"),
         ("取り消し", "UNDO"),
         ("取り消して", "UNDO"),
         ("全選択", "SELECT_ALL"),
@@ -105,7 +108,7 @@ def main() -> int:
           % ("" if not dup else " -> " + ", ".join(dup)))
 
     # 戻しにくい操作ほど、短すぎる言い回しを持たせない
-    RISKY = ("ENTER", "SELECT_ALL", "STOP", "BACKSPACE")
+    RISKY = ("ENTER", "SELECT_ALL", "STOP", "BACKSPACE", "DELETE_PHRASE")
     short = [
         "%s:%s" % (cmd, w)
         for cmd in RISKY
@@ -116,6 +119,29 @@ def main() -> int:
     check(not short, "戻しにくい操作に 1 文字の言い回しが無い%s"
           % ("" if not short else " -> " + ", ".join(short)))
 
+    print("\n=== 4b. 「削除」は直前の文節を消す ===")
+    PHRASES = [
+        ("東京に行きました", "行きました", "漢字 + 送り仮名・助動詞"),
+        ("今日は東京に", "東京に", "名詞 + 助詞"),
+        ("会議の資料を", "資料を", "前の文節は残る"),
+        ("ありがとう", "ありがとう", "ひらがなだけの文節"),
+        ("よろしく。", "よろしく。", "句点ごと消す"),
+        ("はい、テストです。", "テストです。", "読点の手前で止まる"),
+        ("新しいスマホ", "スマホ", "カタカナの語"),
+        ("東京タワー", "東京タワー", "漢字とカタカナの複合語"),
+        ("集合は3時に", "3時に", "数字も語の本体"),
+        ("メモ\n", "\n", "直前が改行なら改行だけ"),
+        ("一行目\n二行目", "二行目", "行をまたがない"),
+        ("彼は「本当", "本当", "開き括弧の手前で止まる"),
+        ("それは★", "★", "記号は 1 文字"),
+        ("Hello world", "world", "英単語は空白の手前まで"),
+        ("", "", "何も無ければ何もしない"),
+    ]
+    for before, gone, label in PHRASES:
+        eq(VoiceCmd.phrase_delete_length(before), len(gone),
+           "「%s」->「%s」を消す（%s）" % (before.replace("\n", "⏎"),
+                                         gone.replace("\n", "⏎"), label))
+
     print("\n=== 5. Kotlin 側との対応 ===")
     ime = SRC["UniStrokeIME"]
     missing = [
@@ -124,6 +150,8 @@ def main() -> int:
     ]
     check(not missing, "すべてのコマンドが IME で実行されている%s"
           % ("" if not missing else " -> " + ", ".join(missing)))
+    check("VoiceCommands.phraseDeleteLength(before)" in ime,
+          "「削除」の長さは VoiceCommands が決める（1 文字ずつの onBackspace ではない）")
 
     # 日本語の言い回しは日本語版の文言（values-ja）に載る。
     # 英語版（values）の一覧と英語の言い回しは test_english.py が見る。

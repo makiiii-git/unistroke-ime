@@ -2785,6 +2785,7 @@ class UniStrokeIME : InputMethodService(), UniStrokeView.Listener {
                 lastVoiceCommit = null
             }
 
+            VoiceCommands.Command.DELETE_PHRASE -> deleteVoicePhrase(ic)
             VoiceCommands.Command.UNDO -> undoVoiceCommit(ic)
             VoiceCommands.Command.SELECT_ALL -> selectAllOrDelete()
             VoiceCommands.Command.CURSOR_LEFT -> moveCursor(false)
@@ -2953,6 +2954,39 @@ class UniStrokeIME : InputMethodService(), UniStrokeView.Listener {
         voicePartial = ""
         voiceAwaitingResult = false
         voiceTail.setLength(0)
+    }
+
+    /**
+     * ボイスコマンド「削除」。カーソルの直前の文節を消す
+     * （長さは [VoiceCommands.phraseDeleteLength] が決める）。
+     *
+     * 1 文字ずつの [onBackspace] は通さない。あちらは確定直後だと
+     * 「確定を取り消して読みへ戻す」動きになり、話しながら消したいときの期待と違う。
+     * 合成中・変換中（手書きのかなが残っている）や選択中は、まずそれを消すだけにする。
+     */
+    private fun deleteVoicePhrase(ic: InputConnection) {
+        clearUndo()
+        autoSpaced = false
+        autoCapSuppressed = false
+        if (converting || composingLength() > 0) {
+            onBackspace(ic)
+            lastVoiceCommit = null
+            return
+        }
+        if (!ic.getSelectedText(0).isNullOrEmpty()) {
+            commitFinal(ic, "")
+            lastVoiceCommit = null
+            voiceLead = voiceLeadHere()
+            return
+        }
+        val before = ic.getTextBeforeCursor(PHRASE_DELETE_LOOKBACK, 0) ?: return
+        val length = VoiceCommands.phraseDeleteLength(before)
+        if (length <= 0) return
+        ic.deleteSurroundingText(length, 0)
+        // 「取り消し」で消す対象も同じだけ縮める（ずれていれば undoVoiceCommit が何もしない）
+        lastVoiceCommit = lastVoiceCommit?.dropLast(length)?.takeIf { it.isNotEmpty() }
+        voiceLead = voiceLeadHere()
+        updateAutoShift()
     }
 
     /**
@@ -3183,6 +3217,9 @@ class UniStrokeIME : InputMethodService(), UniStrokeView.Listener {
 
         /** 単語削除でカーソルの手前を見る長さ（これより長い語は無い）。 */
         const val WORD_DELETE_LOOKBACK = 64
+
+        /** ボイスコマンド「削除」でカーソルの手前を見る長さ（これより長い文節は無い）。 */
+        const val PHRASE_DELETE_LOOKBACK = 64
 
         /** 音声入力の案内・エラー表示を自動で閉じるまでの時間。 */
         const val VOICE_NOTICE_MS = 4_000L

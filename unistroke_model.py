@@ -754,6 +754,39 @@ class VoiceCmd:
     def match(cls, text: str) -> Optional[str]:
         return cls.TABLE.get(cls.normalize(text))
 
+    TRAILING_MARKS = re.search(r'TRAILING_MARKS = "([^"]*)"', _SRC).group(1)
+
+    @staticmethod
+    def _hiragana(ch: str) -> bool:
+        return "ぁ" <= ch <= "ゖ" or ch in "ゝゞ"
+
+    @classmethod
+    def _content(cls, ch: str) -> bool:
+        return ("ァ" <= ch <= "ヺ" or ch in "ーヽヾ々〆ヶ"
+                or "\u4e00" <= ch <= "\u9fff" or "\u3400" <= ch <= "\u4dbf"
+                or (ch.isalnum() and not cls._hiragana(ch)))
+
+    @classmethod
+    def phrase_delete_length(cls, before: str) -> int:
+        """VoiceCommands.phraseDeleteLength の移植（「削除」で消す文節の長さ）。"""
+        i = len(before)
+        if i == 0:
+            return 0
+        if before[-1] == "\n":
+            return 1
+        while i > 0 and ((before[i - 1] != "\n" and before[i - 1].isspace())
+                         or before[i - 1] in cls.TRAILING_MARKS):
+            i -= 1
+        if i == 0:
+            return len(before)
+        while i > 0 and cls._hiragana(before[i - 1]):
+            i -= 1
+        while i > 0 and cls._content(before[i - 1]):
+            i -= 1
+        if i == len(before):
+            return 1
+        return len(before) - i
+
 
 # 一覧に出す言い回しと、認識器がかなで返したとき用の読み（Kotlin と同じ二段構え）
 VoiceCmd.PHRASES = VoiceCmd._table(VoiceCmd._SRC, "PHRASES")
