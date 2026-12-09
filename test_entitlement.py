@@ -96,7 +96,7 @@ def main() -> int:
           "購入が要らない配布では常にプレミアム（試用の時計も回さない）")
     sig = lambda src: sorted(re.findall(r"\n    fun (\w+)\(", src))
     consts = lambda src: sorted(set(re.findall(r"const val (\w+)", src)) - {"PRODUCT_ID"})
-    check(sig(gate_play) == sig(gate_gh) and sig(gate_play) == ["loadPrice", "purchase", "refresh"],
+    check(sig(gate_play) == sig(gate_gh) and sig(gate_play) == ["loadPrice", "purchase", "refresh", "restore"],
           "PremiumGate の公開関数が両フレーバーで揃っている")
     check(consts(gate_play) == consts(gate_gh), "PremiumGate の定数が両フレーバーで揃っている")
     check('"playImplementation"("com.android.billingclient:billing:' in gradle,
@@ -111,8 +111,24 @@ def main() -> int:
     check("acknowledgePurchase" in gate_play, "購入を承認している（しないと 3 日で自動払い戻し）")
     check("PurchaseState.PURCHASED" in gate_play,
           "支払い待ち（PENDING）では鍵を開けない")
-    check("if (result.isOk()) applyPurchases(app, purchases)" in gate_play,
+    check("if (result.isOk()) {\n                            applyPurchases(app, purchases)" in gate_play,
           "問い合わせに失敗したときは前回の結果を変えない（圏外で鍵が閉じない）")
+
+    print("\n=== 2b. 購入の復元 ===")
+    check("fun refresh(context: Context, onDone: () -> Unit = {}) =\n        restore(context)" in gate_play,
+          "画面を開いたときの確認と「購入を復元」は同じ問い合わせ")
+    check("onFail = { main.post { onResult(Entitlement.RestoreResult.UNAVAILABLE) } }" in gate_play
+          and "Entitlement.RestoreResult.UNAVAILABLE\n" in gate_play,
+          "Play に繋がらないときは「見つからない」ではなく「接続できない」")
+    check("purchases.any { it.isPending() } -> Entitlement.RestoreResult.PENDING" in gate_play,
+          "支払い待ちの購入は復元でも「支払い待ち」と伝える（鍵は開けない）")
+    check("waiting += onReady to onFail" in gate_play and "if (connecting) return@post" in gate_play,
+          "接続中に来た要求は待たせる（同時の startConnection で起動直後の復元が落ちない）")
+    check(gate_play.count("startConnection(") == 1, "接続を始める場所は 1 か所")
+    settings = read(os.path.join(KT, "SettingsActivity.kt"))
+    check("PremiumGate.restore(this)" in settings
+          and "Entitlement.RestoreResult.UNAVAILABLE -> R.string.premium_toast_unavailable" in settings,
+          "「購入を復元」ボタンは結果を 4 通りに出し分ける")
 
     print("\n=== 3. 入力中は通信しない ===")
     check("PremiumGate" not in code(ime), "IME サービスは Google Play へ問い合わせない")

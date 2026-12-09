@@ -415,15 +415,17 @@ class SettingsActivity : LocalizedActivity() {
     private fun runRestore() {
         val button = findViewById<Button>(R.id.btn_premium_restore)
         button.isEnabled = false
-        PremiumGate.refresh(this) {
-            if (!alive()) return@refresh
+        PremiumGate.restore(this) { result ->
+            if (!alive()) return@restore
             button.isEnabled = true
-            val restored = Entitlement.state(this) == Entitlement.State.PREMIUM
-            Toast.makeText(
-                this,
-                if (restored) R.string.premium_toast_restored else R.string.premium_toast_not_found,
-                Toast.LENGTH_LONG,
-            ).show()
+            val message = when (result) {
+                Entitlement.RestoreResult.RESTORED -> R.string.premium_toast_restored
+                Entitlement.RestoreResult.PENDING -> R.string.premium_toast_pending
+                Entitlement.RestoreResult.NOT_FOUND -> R.string.premium_toast_not_found
+                // 圏外を「購入が見つからない」と言わない
+                Entitlement.RestoreResult.UNAVAILABLE -> R.string.premium_toast_unavailable
+            }
+            Toast.makeText(this, message, Toast.LENGTH_LONG).show()
             refresh()
         }
     }

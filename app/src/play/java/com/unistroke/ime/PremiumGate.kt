@@ -21,7 +21,7 @@ import com.android.billingclient.api.QueryPurchasesParams
  *
  * 試用 [TRIAL_DAYS] 日のあと、アイテム [PRODUCT_ID]（非消費型）の購入で解錠する。
  * 購入は Google アカウントに紐づくので、機種変更や再インストールのあとも
- * [refresh] で鍵が戻る（＝「購入の復元」）。価格は Play Console で決めるもので、
+ * [refresh]（画面を開くたび）と [restore]（「購入を復元」ボタン）で鍵が戻る。価格は Play Console で決めるもので、
  * ここには書かない。画面には Play が返す表示用の価格をそのまま出す。
  *
  * ### いつ問い合わせるか
@@ -84,18 +84,37 @@ object PremiumGate {
 
     /**
      * Google Play に「このアイテムを持っているか」を尋ね、[Entitlement] へ反映する。
-     * 「購入の復元」もこれ。失敗したとき（圏外・Play が無い）は前回の結果を変えない。
+     * アプリの画面を開くたびに呼ぶ（再インストール・機種変更のあとも、これで鍵が戻る）。
+     * 失敗したとき（圏外・Play が無い）は前回の結果を変えない。
      */
-    fun refresh(context: Context, onDone: () -> Unit = {}) {
+    fun refresh(context: Context, onDone: () -> Unit = {}) =
+        restore(context) { onDone() }
+
+    /**
+     * 「購入を復元」ボタン。[refresh] と同じ問い合わせをして、結果を画面に出せる形で返す。
+     * 圏外を「購入が見つからない」と取り違えないよう、接続の失敗は [Entitlement.RestoreResult.UNAVAILABLE]。
+     * コンビニ払いなどで支払いが済んでいない購入は [Entitlement.RestoreResult.PENDING]（鍵は開けない）。
+     */
+    fun restore(context: Context, onResult: (Entitlement.RestoreResult) -> Unit) {
         val app = context.applicationContext
-        connect(app, onFail = { main.post(onDone) }) { billing ->
+        connect(app, onFail = { main.post { onResult(Entitlement.RestoreResult.UNAVAILABLE) } }) { billing ->
             val params = QueryPurchasesParams.newBuilder()
                 .setProductType(BillingClient.ProductType.INAPP)
                 .build()
             billing.queryPurchasesAsync(params) { result, purchases ->
                 main.post {
-                    if (result.isOk()) applyPurchases(app, purchases)
-                    onDone()
+                    onResult(
+                        if (result.isOk()) {
+                            applyPurchases(app, purchases)
+                            when {
+                                purchases.any { it.owns() } -> Entitlement.RestoreResult.RESTORED
+                                purchases.any { it.isPending() } -> Entitlement.RestoreResult.PENDING
+                                else -> Entitlement.RestoreResult.NOT_FOUND
+                            }
+                        } else {
+                            Entitlement.RestoreResult.UNAVAILABLE
+                        },
+                    )
                 }
             }
         }
@@ -186,28 +205,48 @@ object PremiumGate {
     private fun BillingResult.isOk(): Boolean =
         responseCode == BillingClient.BillingResponseCode.OK
 
-    /** Play との接続を用意してから [onReady] を呼ぶ。繋がらなければ [onFail]。 */
-    private fun connect(app: Context, onFail: () -> Unit, onReady: (BillingClient) -> Unit) {
-        appContext = app
-        val existing = client
-        if (existing != null && existing.isReady) {
-            onReady(existing)
-            return
-        }
-        val billing = existing ?: BillingClient.newBuilder(app)
-            .setListener(purchasesListener)
-            .enablePendingPurchases(
-                PendingPurchasesParams.newBuilder().enableOneTimeProducts().build(),
-            )
-            .build()
-            .also { client = it }
-        billing.startConnection(object : BillingClientStateListener {
-            override fun onBillingSetupFinished(result: BillingResult) {
-                if (result.isOk()) onReady(billing) else onFail()
-            }
+    /** 接続の完了を待っている要求（成功なら first、失敗なら second を呼ぶ）。 */
+    private val waiting = mutableListOf<Pair<(BillingClient) -> Unit, () -> Unit>>()
+    private var connecting = false
 
-            // 切れたら次に使うときに繋ぎ直す（connect が isReady を見ている）
-            override fun onBillingServiceDisconnected() = Unit
-        })
+    /**
+     * Play との接続を用意してから [onReady] を呼ぶ。繋がらなければ [onFail]。
+     *
+     * 画面を開くと「購入状態」と「価格」の問い合わせが同時に来る。接続中にもう一度
+     * startConnection を呼ぶと後の方は DEVELOPER_ERROR で失敗する（＝起動直後の復元が
+     * 黙って落ちる）ので、接続中に来た要求は待たせて、接続が済んだらまとめて流す。
+     */
+    private fun connect(app: Context, onFail: () -> Unit, onReady: (BillingClient) -> Unit) {
+        main.post {
+            appContext = app
+            val existing = client
+            if (existing != null && existing.isReady) {
+                onReady(existing)
+                return@post
+            }
+            waiting += onReady to onFail
+            if (connecting) return@post
+            connecting = true
+            val billing = existing ?: BillingClient.newBuilder(app)
+                .setListener(purchasesListener)
+                .enablePendingPurchases(
+                    PendingPurchasesParams.newBuilder().enableOneTimeProducts().build(),
+                )
+                .build()
+                .also { client = it }
+            billing.startConnection(object : BillingClientStateListener {
+                override fun onBillingSetupFinished(result: BillingResult) {
+                    main.post {
+                        connecting = false
+                        val ready = waiting.toList()
+                        waiting.clear()
+                        for ((ok, fail) in ready) if (result.isOk()) ok(billing) else fail()
+                    }
+                }
+
+                // 切れたら次に使うときに繋ぎ直す（connect が isReady を見ている）
+                override fun onBillingServiceDisconnected() = Unit
+            })
+        }
     }
 }

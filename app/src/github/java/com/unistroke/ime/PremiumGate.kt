@@ -24,6 +24,10 @@ object PremiumGate {
     fun refresh(context: Context, onDone: () -> Unit = {}) = onDone()
 
     @Suppress("UNUSED_PARAMETER")
+    fun restore(context: Context, onResult: (Entitlement.RestoreResult) -> Unit) =
+        onResult(Entitlement.RestoreResult.UNAVAILABLE)
+
+    @Suppress("UNUSED_PARAMETER")
     fun loadPrice(context: Context, onPrice: (String?) -> Unit) = onPrice(null)
 
     @Suppress("UNUSED_PARAMETER")

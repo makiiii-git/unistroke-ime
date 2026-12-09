@@ -35,6 +35,9 @@ object Entitlement {
     /** 購入操作の結果。[PremiumGate.purchase] が返す。 */
     enum class PurchaseResult { PURCHASED, PENDING, CANCELED, UNAVAILABLE, FAILED }
 
+    /** 「購入を復元」の結果。[PremiumGate.restore] が返す。UNAVAILABLE は Play に繋がらなかったとき。 */
+    enum class RestoreResult { RESTORED, PENDING, NOT_FOUND, UNAVAILABLE }
+
     const val DAY_MS = 24L * 60 * 60 * 1000
 
     /** 「最後に見た時刻」を書き直す最小間隔。入力欄を開くたびに設定を書かないため。 */
