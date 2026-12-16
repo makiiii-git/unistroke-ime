@@ -35,22 +35,29 @@ CONVERT_CASES = [
     ("kka", "っか", ""),
     ("kk", "っ", "k"),
     ("nn", "", "nn"),
-    ("nna", "んな", ""),
-    ("konnichiha", "こんにちは", ""),
+    ("nna", "んあ", ""),
+    ("konnichiha", "こんいちは", ""),
+    ("konnnichiha", "こんにちは", ""),
+    ("kennou", "けんおう", ""),
+    ("kenou", "けのう", ""),
+    ("menneki", "めんえき", ""),
     ("kinnyoubi", "きんようび", ""),
     ("zennbu", "ぜんぶ", ""),
     ("kanji", "かんじ", ""),
-    ("annai", "あんない", ""),
+    ("annai", "あんあい", ""),
+    ("annnai", "あんない", ""),
     # --- 「ん」は nn。単独 n は未確定のまま持ち越す ---
     ("n", "", "n"),
     ("na", "な", ""),
     ("kon", "こ", "n"),
     ("kond", "こん", "d"),
     ("kondo", "こんど", ""),
-    ("minna", "みんな", ""),
+    ("minna", "みんあ", ""),
+    ("minnna", "みんな", ""),
     ("shinnbun", "しんぶ", "n"),
     ("nnn", "ん", "n"),
     ("nnna", "んな", ""),
+    ("tennnin", "てんに", "n"),
     ("xtsu", "っ", ""),
     ("ltu", "っ", ""),
     ("-", "ー", ""),
@@ -88,9 +95,10 @@ PREVIEW_CASES = [
 TYPING_CASES = [
     ("kondo", ["k", "こ", "こn", "こんd", "こんど"]),
     ("kanji", ["k", "か", "かn", "かんj", "かんじ"]),
-    ("konnichiha", ["k", "こ", "こn", "こん", "こんに", "こんにc",
-                    "こんにch", "こんにち", "こんにちh", "こんにちは"]),
-    ("minna", ["m", "み", "みn", "みん", "みんな"]),
+    ("konnnichiha", ["k", "こ", "こn", "こん", "こんn", "こんに", "こんにc",
+                     "こんにch", "こんにち", "こんにちh", "こんにちは"]),
+    ("minnna", ["m", "み", "みn", "みん", "みんn", "みんな"]),
+    ("kennou", ["k", "け", "けn", "けん", "けんお", "けんおう"]),
     ("nan", ["n", "な", "なn"]),
 ]
 
@@ -99,16 +107,6 @@ def main():
     print("=== convert() ===")
     for buf, kana, pending in CONVERT_CASES:
         eq(Romaji.convert(buf), (kana, pending), "convert(%r)" % buf)
-
-    print("\n=== 「nn + 母音」の読みの指定 ===")
-    eq(Romaji.ambiguous_nn_count("menneki"), 1, "menneki の分かれ道は 1 つ")
-    eq(Romaji.ambiguous_nn_count("kinnyoubi"), 0, "nn + 子音は分かれ道ではない")
-    eq(Romaji.ambiguous_nn_count("menn"), 0, "末尾の nn（続き待ち）は数えない")
-    eq(Romaji.ambiguous_nn_count("minnanomenneki"), 2, "2 か所")
-    eq(Romaji.convert("menneki"), ("めんねき", ""), "既定は従来どおり（ん + な行）")
-    eq(Romaji.convert("menneki", [True]), ("めんえき", ""), "指定すれば ん + あ行")
-    eq(Romaji.convert("minnanomenneki", [False, True]), ("みんなのめんえき", ""), "分かれ道ごとに指定できる")
-    eq(Romaji.convert("tennnin", [True]), ("てんに", "n"), "nnn + 母音は指定に関わらず な行")
 
     print("\n=== flush()（末尾の単独 n は Latin の n） ===")
     for buf, want in FLUSH_CASES:
